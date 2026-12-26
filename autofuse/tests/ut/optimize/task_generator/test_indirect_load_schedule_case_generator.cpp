@@ -6829,6 +6829,212 @@ TEST(IndirectLoadScheduleCaseGeneratorTest, SimtFusedRegisterDemandWidthAwareBou
   EXPECT_EQ(ascgen_utils::indirect_load::SimtFusedThreadTier(65U), 256U);
 }
 
+TEST(IndirectLoadScheduleCaseGeneratorTest, SimtFusedVolatileDistinctThresholds) {
+  // [policy 读 volatile 阈值·D（index 互异）] 每格阈值两侧各锁一个实测点：kStrided 最坏几何，分层
+  // 形态、不带 volatile 的栈帧到预算 90% 的最小成员数（见 kSimtFusedVolatileDistinct 注释）。
+  namespace il = ascgen_utils::indirect_load;
+  // 512 档：rank 2–4 的 11 路够不着阈值（512/784/1008B），表值取外推的 18/13/12（单独出现不开，只影响与 S
+  // 混合时的权重）；rank 5 的 9/10 路（992/1112B）、rank 6 的 7/8 路、rank 7 的 6/7 路、rank 8 的 5/6 路、
+  // rank 9 的 4/5 路（912/1080B）、rank 10 的 4/5 路（1032/1216B）、rank 11 与 12 的 3/4 路、rank 13 的
+  // 2/3 路、rank 15 的 1/2 路。
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(2U, 512U), 18U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(3U, 512U), 13U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(4U, 512U), 12U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(5U, 512U), 10U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(6U, 512U), 8U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(7U, 512U), 7U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(8U, 512U), 6U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(9U, 512U), 5U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(10U, 512U), 5U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(11U, 512U), 4U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(12U, 512U), 4U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(13U, 512U), 3U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(14U, 512U), 3U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(15U, 512U), 2U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(64U, 512U), 2U);
+  // 256 档：rank 2 的 21/22 路（984/1048B）、rank 3 的 17/18 路（992/1080B）、rank 4 的 14/15 路（976/1088B）；
+  // rank 5 起与 512 档同值（12 路起恒开，不足 12 路却落在 256 档的沿用 512 档）。线程档 ≥1024 按 512 档取。
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(2U, 256U), 22U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(3U, 256U), 18U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(4U, 256U), 15U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(5U, 256U), 10U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(12U, 256U), 4U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(8U, 1024U), 6U);
+  EXPECT_EQ(il::SimtFusedVolatileDistinctThreshold(8U, 2048U), 6U);
+}
+
+TEST(IndirectLoadScheduleCaseGeneratorTest, SimtFusedVolatileIndexSharedThresholds) {
+  // [policy 读 volatile 阈值·S（index 共享、表互异）] 按策略分表，两侧各锁一个实测点（kStrided、kEmbedding；
+  // kRecursive 与 structured 三档见 SimtFusedVolatileIndexSharedThresholdsRecursive）。
+  namespace il = ascgen_utils::indirect_load;
+  const auto shared = [](const il::SimtAddressPolicy policy, const size_t rank, const uint32_t tier) {
+    return il::SimtFusedVolatileIndexSharedThreshold(policy, rank, tier);
+  };
+  // kStrided（index 共享、表行距互异）：512 档 rank 2–7 的 11 路够不着阈值，表值取外推的
+  // 19/19/17/15/14/12（单独出现不开，只影响与 D 混合时的权重）；rank 8 的 9/10 路（888/1040B）、rank 9 的
+  // 8/9 路、rank 10 的 6/8 路（7 路插值）、rank 11–12 的 4/6 路（6/5 路插值）；256 档 rank 2 的 30 路
+  // （832B）取外推的 36、rank 3 的 27/30 路（28 插值）、rank 4 的 22/24 路（23 插值）、rank 5 的 20/22 路
+  // （21 插值）、rank 6 的 17/18 路、rank 7 的 15/16 路、rank 8 的 13 路、rank 9 的 11 路（1016B）不开、
+  // rank 10 / 11 / 12 = 10 / 9 / 8（8 / 10 路 856 / 1056B、8 / 10 路 992 / 1200B、6 / 8 路 896 / 1128B；不足 12 路
+  // 却落在 256 档的组按这些值判）。
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 2U, 512U), 19U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 7U, 512U), 12U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 8U, 512U), 10U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 9U, 512U), 9U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 10U, 512U), 7U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 11U, 512U), 6U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 12U, 512U), 5U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 2U, 256U), 36U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 3U, 256U), 28U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 4U, 256U), 23U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 5U, 256U), 21U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 6U, 256U), 18U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 7U, 256U), 16U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 8U, 256U), 13U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 9U, 256U), 12U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 10U, 256U), 10U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 11U, 256U), 9U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStrided, 12U, 256U), 8U);
+  // kEmbedding（全维表 + index 向量、表行数互异）：512 档 rank 2–7 的 11 路够不着阈值，表值取外推的
+  // 26/20/18/16/14/12；256 档 rank 2 的 30 路（784B）取外推的 38；512 档 rank 8 的 10/11 路（976/1064B）、
+  // rank 9 的 8/9 路、rank 10 的 6/8 路（8）、rank 11 的 6/8 路（7 插值）、rank 12 的 5/6 路、rank 16 的 3/4 路；
+  // 256 档 rank 3 的 28/29 路（1032/1120B）、rank 4 的 23/24 路（1032/1104B）、rank 5 的 20/21 路、rank 6 的
+  // 18/19 路、rank 7 的 15/16 路、rank 8 的 13/14 路、rank 10 的 10/11 路、rank 12 的 8/9 路（1032/1144B）、
+  // rank 16 的 5 路。
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 2U, 256U), 38U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 7U, 512U), 12U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 8U, 512U), 11U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 9U, 512U), 9U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 10U, 512U), 8U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 11U, 512U), 7U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 12U, 512U), 6U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 16U, 512U), 4U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 3U, 256U), 29U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 4U, 256U), 24U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 5U, 256U), 21U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 6U, 256U), 19U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 7U, 256U), 16U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 8U, 256U), 14U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 10U, 256U), 11U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 12U, 256U), 9U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kEmbedding, 16U, 256U), 5U);
+}
+
+TEST(IndirectLoadScheduleCaseGeneratorTest, SimtFusedVolatileIndexSharedThresholdsRecursive) {
+  // [policy 读 volatile 阈值·S] kRecursive 与 structured 三档。
+  namespace il = ascgen_utils::indirect_load;
+  constexpr uint64_t never = il::kSimtFusedVolatileNever;
+  const auto shared = [](const il::SimtAddressPolicy policy, const size_t rank, const uint32_t tier) {
+    return il::SimtFusedVolatileIndexSharedThreshold(policy, rank, tier);
+  };
+  // kRecursive（宽表 + 逐元素 index、表行数互异）：512 档 rank 2–8 的 11 路够不着阈值（rank 8 为 1032B），
+  // 表值取外推的 29/21/18/16/14/13/12；256 档 rank 2 的 30 路（768B）取外推的 38；rank 9 取 10（8 路 936B、
+  // 11 路 1232B，10 路插值 1128B），rank 10 以上调度期无法生成，取 kStrided 同 rank 的值；256 档 rank 3 的
+  // 28/29 路（968/1064B）、rank 4 的 23/24 路（992/1072B）、rank 5 的 21/22 路（1032/1096B）、rank 6 的 18/19
+  // 路（984/1088B）、rank 7 的 15/16 路（936/1040B）、rank 8 的 13/14 路（944/1072B）、rank 9 的 12 路。
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 2U, 256U), 38U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 8U, 512U), 12U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 9U, 512U), 10U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 12U, 512U), 5U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 3U, 256U), 29U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 4U, 256U), 24U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 5U, 256U), 22U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 6U, 256U), 19U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 7U, 256U), 16U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 8U, 256U), 14U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 9U, 256U), 12U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 10U, 256U), 10U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 11U, 256U), 9U);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, 12U, 256U), 8U);
+  // rank 10 以上两档都与 kStrided 同 rank 的值逐格一致（两张表各自写值，锁住这条约定）。
+  for (size_t rank = 10U; rank <= 16U; ++rank) {
+    EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, rank, 512U),
+              shared(il::SimtAddressPolicy::kStrided, rank, 512U))
+        << "rank " << rank;
+    EXPECT_EQ(shared(il::SimtAddressPolicy::kRecursive, rank, 256U),
+              shared(il::SimtAddressPolicy::kStrided, rank, 256U))
+        << "rank " << rank;
+  }
+  // structured 三档表行数互异 30 路内最大 432B，永不到阈值。
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStructuredMagic, 8U, 512U), never);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStaticInner, 8U, 256U), never);
+  EXPECT_EQ(shared(il::SimtAddressPolicy::kStaticPowerOfTwo, 16U, 512U), never);
+}
+
+TEST(IndirectLoadScheduleCaseGeneratorTest, SimtFusedVolatileThresholdsMonotonicInThreadTier) {
+  // [policy 读 volatile 阈值] 阈值随线程档单调不增：档位越高每线程寄存器越少、栈帧越大，同一形态在更高
+  // 的档位上应更早开 volatile。融合组的两个位宽变体共用一次判定且取未裁剪的调度档位（u64 变体的线程档
+  // 另裁到 1024），这条不变量是"按未裁剪的档位判对被裁剪的变体偏保守"成立的前提。
+  namespace il = ascgen_utils::indirect_load;
+  const il::SimtAddressPolicy kSharedPolicies[] = {
+      il::SimtAddressPolicy::kStrided,     il::SimtAddressPolicy::kEmbedding,
+      il::SimtAddressPolicy::kRecursive,   il::SimtAddressPolicy::kStructuredMagic,
+      il::SimtAddressPolicy::kStaticInner, il::SimtAddressPolicy::kStaticPowerOfTwo};
+  for (size_t rank = 0U; rank <= 32U; ++rank) {
+    EXPECT_GE(il::SimtFusedVolatileDistinctThreshold(rank, 256U), il::SimtFusedVolatileDistinctThreshold(rank, 512U))
+        << "rank " << rank;
+    for (const il::SimtAddressPolicy policy : kSharedPolicies) {
+      EXPECT_GE(il::SimtFusedVolatileIndexSharedThreshold(policy, rank, 256U),
+                il::SimtFusedVolatileIndexSharedThreshold(policy, rank, 512U))
+          << "rank " << rank;
+    }
+  }
+}
+
+TEST(IndirectLoadScheduleCaseGeneratorTest, SimtFusedVolatilePolicySharedGroupBudget) {
+  // 线性预算：D / T_d + S / T_s + F / 40 + (G - 1) / T_d ≥ 1。T_d、T_s 取本组同类成员里最早到阈值的
+  // （codegen 逐成员查表取最小），这里直接给阈值。
+  namespace il = ascgen_utils::indirect_load;
+  constexpr uint64_t never = il::kSimtFusedVolatileNever;
+  const auto need = [](const size_t distinct, const size_t shared, const size_t groups, const size_t twins,
+                       const uint64_t distinct_threshold, const uint64_t shared_threshold, const uint32_t tier) {
+    il::SimtFusedVolatileShape shape;
+    shape.index_distinct = distinct;
+    shape.index_shared = shared;
+    shape.index_shared_groups = groups;
+    shape.full_shared = twins;
+    shape.distinct_threshold = distinct_threshold;
+    shape.index_shared_threshold = shared_threshold;
+    shape.thread_tier = tier;
+    return il::SimtFusedNeedVolatilePolicy(shape);
+  };
+  // 纯 D、纯 S：就是各自的阈值（rank 4 的 256 档 D=15、S=23）。
+  EXPECT_FALSE(need(14U, 0U, 0U, 0U, 15U, 23U, 256U));
+  EXPECT_TRUE(need(15U, 0U, 0U, 0U, 15U, 23U, 256U));
+  EXPECT_FALSE(need(0U, 22U, 1U, 0U, 15U, 23U, 256U));
+  EXPECT_TRUE(need(0U, 23U, 1U, 0U, 15U, 23U, 256U));
+  // 部分共享：rank 4 的 20 路分 2 个 index 组不开（实测 888B），22 路开；rank 8（256 档 D=6、S=13）的 16 路分
+  // 2 组开（实测 1504B）。每多一个 index 组按 1 个互异成员计。
+  EXPECT_FALSE(need(0U, 20U, 2U, 0U, 15U, 23U, 256U));
+  EXPECT_TRUE(need(0U, 22U, 2U, 0U, 15U, 23U, 256U));
+  EXPECT_TRUE(need(0U, 16U, 2U, 0U, 6U, 13U, 256U));
+  // 混合策略的 S 成员取各自策略的最小 T_s：kEmbedding rank 8 的 256 档 T_s=14，掺入一个 kRecursive
+  // （T_s=14）不变；掺入 kStrided（T_s=13）则按 13。
+  EXPECT_FALSE(need(0U, 13U, 1U, 0U, 6U, 14U, 256U));
+  EXPECT_TRUE(need(0U, 13U, 1U, 0U, 6U, 13U, 256U));
+  // 孪生成员按低权重计入：rank 4 互异 14 路本身不开，掺 16 个孪生后开；全孪生 30 路不开。
+  EXPECT_FALSE(need(14U, 0U, 0U, 0U, 15U, 23U, 256U));
+  EXPECT_TRUE(need(14U, 0U, 0U, 16U, 15U, 23U, 256U));
+  EXPECT_FALSE(need(0U, 0U, 0U, 30U, 15U, 23U, 256U));
+  // structured 的 S 与 D 混合时：never 是"单独出现时档内够不着阈值"（64 > 融合成员上限），不是不占栈，按
+  // 64 计入预算。D 自己差一点到阈值且 S 很少时不开（4/5 + 3/64）；S 多到两部分相加过线、或 D 自己到阈值时开。
+  EXPECT_FALSE(need(4U, 3U, 1U, 0U, 5U, never, 512U));
+  EXPECT_TRUE(need(4U, 20U, 1U, 0U, 5U, never, 512U));
+  EXPECT_TRUE(need(5U, 20U, 1U, 0U, 5U, never, 512U));
+  // 档内够不着阈值的格子取外推值后，混合组里这类成员按外推值计：512 档 kStrided rank 7（T_d=7、T_s=12）的
+  // 3 个 D + 8 个 S，3/7 + 8/12 = 1.09 开；同样成员数各自单独出现不开。
+  const uint64_t distinct_t7 = il::SimtFusedVolatileDistinctThreshold(7U, 512U);
+  const uint64_t shared_t7 = il::SimtFusedVolatileIndexSharedThreshold(il::SimtAddressPolicy::kStrided, 7U, 512U);
+  EXPECT_TRUE(need(3U, 8U, 1U, 0U, distinct_t7, shared_t7, 512U));
+  EXPECT_FALSE(need(3U, 0U, 0U, 0U, distinct_t7, shared_t7, 512U));
+  EXPECT_FALSE(need(0U, 8U, 1U, 0U, distinct_t7, shared_t7, 512U));
+  // 不足 12 路却落在 256 档的组（归并树、side load 抬高档位）按 256 档的表值判：kStrided rank 11 的 9 路开
+  // （实测 10 路 1200B，9 路插值 1096B），8 路不开（992B）。
+  const uint64_t shared_t11 = il::SimtFusedVolatileIndexSharedThreshold(il::SimtAddressPolicy::kStrided, 11U, 256U);
+  EXPECT_TRUE(need(0U, 9U, 1U, 0U, il::SimtFusedVolatileDistinctThreshold(11U, 256U), shared_t11, 256U));
+  EXPECT_FALSE(need(0U, 8U, 1U, 0U, il::SimtFusedVolatileDistinctThreshold(11U, 256U), shared_t11, 256U));
+}
+
 TEST(IndirectLoadScheduleCaseGeneratorTest, MultiGatherFusedTierWidthAwareUint32) {
   // 具体尺寸（span 静态可解）→ 全成员 lowering 元数据 offset_width=uint32 → 位宽感知
   // 门控走 32 位细化常数：三成员 R=23+10×3=53 → 512 档。对照 64 位基准（24+18×3=78）
